@@ -1,5 +1,20 @@
 apply plugin: 'com.android.application'
 
+def engineDir = file("${rootProject.projectDir}/..")
+
+tasks.register('generateVersionHeader', Exec) {
+    workingDir engineDir
+    commandLine 'bash', 'version.sh'
+    inputs.file(file("${engineDir}/version.sh"))
+    outputs.file(file("${engineDir}/version.h"))
+}
+
+tasks.configureEach { task ->
+    if (task.name.startsWith('externalNativeBuild') || task.name.startsWith('configureNdkBuild')) {
+        task.dependsOn(tasks.named('generateVersionHeader'))
+    }
+}
+
 android {
     compileSdkVersion 33
     defaultConfig {
@@ -7,7 +22,7 @@ android {
         targetSdkVersion 33
 
         //////////// MODIFY FOR CUSTOM APK /////////////////
-        applicationId "org.openbor.engine"
+        applicationId "com.gzhuaiyun.openbor"
         versionCode 1
         versionName "2.0.0"
         resValue "string", "app_name", "OpenBOR"
@@ -76,6 +91,8 @@ android {
         }
     }
 }
+
+preBuild.dependsOn(tasks.named('generateVersionHeader'))
 
 dependencies {
     implementation fileTree(include: ['*.jar'], dir: 'libs')

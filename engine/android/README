@@ -75,9 +75,9 @@ For 2, you can name your package name freely. Normally will be your domain name 
 # Sideload more mods
 ####################
 
-In case you want to install mods in order to play the game, you have to sideload by putting your `.pak` files on to external storage `OpenBOR/Paks/` locating on Android device. This will work with OpenBOR built as general purpose (see 1. above).
+In case you want to install mods in order to play the game, you have to sideload by putting your `.pak` files on to the OpenBOR Paks folder on the Android device. This will work with OpenBOR built as general purpose (see 1. above).
 
-The location to put your .pak file is likely to be at /storage/sdcard0/OpenBOR/Paks. You can use adb to upload the file to your android device by executing `adb push /path/to/your.pak /storage/sdcard0/OpenBOR/Paks/`.
+On Android 11 and above, the app will request All files access on first launch so it can read external game files from /storage/emulated/0/rwEmulator/roms/openBor. On older Android versions, the app may still request legacy storage permissions first. You can use adb to upload the file to your Android device by executing `adb push /path/to/your.pak /storage/emulated/0/rwEmulator/roms/openBor/`.
 
 ###################################
 # Android development with OpenBOR

@@ -23,21 +23,30 @@ package org.openbor.engine;
 import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.Context;
+import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Rect;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
 import android.os.PowerManager;
 import android.os.PowerManager.WakeLock;
+import android.provider.Settings;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
 
 import android.util.Log;
+import android.util.TypedValue;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowManager;
 import android.widget.Toast;
+
+import android.window.OnBackInvokedCallback;
+import android.window.OnBackInvokedDispatcher;
 
 import androidx.annotation.Nullable;
 import androidx.core.app.ActivityCompat;
@@ -61,15 +70,37 @@ import java.io.OutputStream;
  * Separated for ease of updating both for dependency and this support functionality later.
  */
 public class GameActivity extends SDLActivity {
+  private static final String GENERAL_PAKS_DIRECTORY = "/storage/emulated/0/rwEmulator/roms/openBor";
+
   /**
    * Needed for permission check
    */
   public static final int STORAGE_PERMISSION_CODE = 23;
+  public static final int MANAGE_STORAGE_PERMISSION_CODE = 24;
 
   //White Dragon: added statics
   protected static WakeLock wakeLock;
 
   private static String packageName;
+  private boolean storagePrepared;
+  private boolean waitingForManageStoragePermission;
+  @Nullable
+  private AlertDialog exitConfirmDialog;
+  @Nullable
+  private OnBackInvokedCallback backInvokedCallback;
+  private float backSwipeStartX = -1f;
+  private float backSwipeStartY = -1f;
+  private boolean backSwipeTracking;
+  private boolean backSwipeTriggered;
+
+  /** Pak path set before SDL starts; read by C code via jni_get_incoming_pak_path(). */
+  private static String sPendingPakPath = null;
+
+  public static String jni_get_incoming_pak_path() {
+    String path = sPendingPakPath;
+    Log.v("OpenBOR", "jni_get_incoming_pak_path: " + path);
+    return path != null ? path : "";
+  }
 
   public static native void fireSystemUiVisibilityChangeEvent(int isSystemBarsVisible);
 
@@ -144,7 +175,19 @@ public class GameActivity extends SDLActivity {
   }
 
   public static String jni_get_storage_path() {
-    return Environment.getExternalStorageDirectory() + "/Android/media/" + packageName;
+    String resolvedPackageName = packageName;
+
+    if (resolvedPackageName == null)
+    {
+      resolvedPackageName = getContext().getApplicationContext().getPackageName();
+    }
+
+    if ("org.openbor.engine".equals(resolvedPackageName))
+    {
+      return Environment.getExternalStorageDirectory().getAbsolutePath();
+    }
+
+    return Environment.getExternalStorageDirectory() + "/Android/media/" + resolvedPackageName;
   }
   // ------------------------------------------------------------------------ //
 
@@ -231,14 +274,317 @@ public class GameActivity extends SDLActivity {
         }
       });
     }
+
+    registerExitBackGestureHandler();
+  }
+
+  private void registerExitBackGestureHandler()
+  {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU)
+    {
+      return;
+    }
+
+    backInvokedCallback = new OnBackInvokedCallback()
+    {
+      @Override
+      public void onBackInvoked()
+      {
+        showExitConfirmDialog();
+      }
+    };
+
+    getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+        OnBackInvokedDispatcher.PRIORITY_DEFAULT,
+        backInvokedCallback);
+  }
+
+  private void unregisterExitBackGestureHandler()
+  {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || backInvokedCallback == null)
+    {
+      return;
+    }
+
+    getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(backInvokedCallback);
+    backInvokedCallback = null;
+  }
+
+  private void showExitConfirmDialog()
+  {
+    if (isFinishing())
+    {
+      return;
+    }
+
+    if (exitConfirmDialog != null && exitConfirmDialog.isShowing())
+    {
+      return;
+    }
+
+    exitConfirmDialog = new AlertDialog.Builder(this)
+        .setMessage("是否退出？")
+        .setCancelable(true)
+        .setNegativeButton(android.R.string.cancel, null)
+        .setPositiveButton(android.R.string.ok, (dialog, which) -> exitApp())
+        .setOnDismissListener(dialog -> exitConfirmDialog = null)
+        .create();
+    exitConfirmDialog.show();
+  }
+
+  private float dpToPx(float dp)
+  {
+    return TypedValue.applyDimension(
+        TypedValue.COMPLEX_UNIT_DIP,
+        dp,
+        getResources().getDisplayMetrics());
+  }
+
+  private boolean isEdgeSwipeStart(float x)
+  {
+    float edgeWidth = dpToPx(24f);
+    View decorView = getWindow().getDecorView();
+    int width = decorView.getWidth();
+
+    return x <= edgeWidth || x >= width - edgeWidth;
+  }
+
+  private boolean isExitEdgeSwipe(float currentX, float currentY)
+  {
+    float deltaX = currentX - backSwipeStartX;
+    float deltaY = Math.abs(currentY - backSwipeStartY);
+    float horizontalThreshold = dpToPx(96f);
+    float verticalTolerance = dpToPx(72f);
+    View decorView = getWindow().getDecorView();
+    int width = decorView.getWidth();
+    boolean startedFromLeft = backSwipeStartX <= dpToPx(24f);
+    boolean startedFromRight = backSwipeStartX >= width - dpToPx(24f);
+
+    if (deltaY > verticalTolerance)
+    {
+      return false;
+    }
+
+    if (startedFromLeft)
+    {
+      return deltaX >= horizontalThreshold;
+    }
+
+    if (startedFromRight)
+    {
+      return deltaX <= -horizontalThreshold;
+    }
+
+    return false;
+  }
+
+  private void resetBackSwipeTracking()
+  {
+    backSwipeTracking = false;
+    backSwipeTriggered = false;
+    backSwipeStartX = -1f;
+    backSwipeStartY = -1f;
+  }
+
+  @Override
+  public boolean dispatchTouchEvent(MotionEvent event)
+  {
+    if (event != null)
+    {
+      switch (event.getActionMasked())
+      {
+        case MotionEvent.ACTION_DOWN:
+          backSwipeTracking = isEdgeSwipeStart(event.getX());
+          backSwipeTriggered = false;
+          backSwipeStartX = event.getX();
+          backSwipeStartY = event.getY();
+          break;
+        case MotionEvent.ACTION_MOVE:
+          if (backSwipeTracking && !backSwipeTriggered && isExitEdgeSwipe(event.getX(), event.getY()))
+          {
+            backSwipeTriggered = true;
+            showExitConfirmDialog();
+          }
+          break;
+        case MotionEvent.ACTION_UP:
+        case MotionEvent.ACTION_CANCEL:
+          resetBackSwipeTracking();
+          break;
+        default:
+          break;
+      }
+    }
+
+    return super.dispatchTouchEvent(event);
+  }
+
+  private void exitApp()
+  {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP)
+    {
+      finishAndRemoveTask();
+      return;
+    }
+
+    finishAffinity();
+  }
+
+  @Override
+  public void onBackPressed()
+  {
+    showExitConfirmDialog();
+  }
+
+  @Override
+  protected void onNewIntent(Intent intent)
+  {
+    super.onNewIntent(intent);
+    setIntent(intent);
+
+    if (storagePrepared)
+    {
+      dispatchIncomingGameFile();
+    }
+  }
+
+  private boolean isGeneralPurposeBuild()
+  {
+    String resolvedPackageName = getApplicationContext().getPackageName();
+    return "org.openbor.engine".equals(resolvedPackageName)
+        || "com.gzhuaiyun.openbor".equals(resolvedPackageName);
+  }
+
+  private void dispatchIncomingGameFile()
+  {
+    Intent intent = getIntent();
+    Log.v("OpenBOR", "dispatchIncomingGameFile: intent=" + intent);
+    if (intent == null)
+    {
+      Log.v("OpenBOR", "dispatchIncomingGameFile: intent is null, aborting");
+      return;
+    }
+    Log.v("OpenBOR", "dispatchIncomingGameFile: action=" + intent.getAction()
+        + " data=" + intent.getData()
+        + " extras=" + intent.getExtras());
+    if (intent.getData() == null)
+    {
+      Log.v("OpenBOR", "dispatchIncomingGameFile: intent.getData() is null, aborting");
+      return;
+    }
+
+    String filename = intent.getData().getPath();
+    Log.v("OpenBOR", "dispatchIncomingGameFile: resolved filename=" + filename);
+    if (filename != null && !filename.isEmpty())
+    {
+      Log.v("OpenBOR", "dispatchIncomingGameFile: setting pending pak path: " + filename);
+      sPendingPakPath = filename;
+      SDLActivity.onNativeDropFile(filename);
+    }
+    else
+    {
+      Log.v("OpenBOR", "dispatchIncomingGameFile: filename is null or empty, aborting");
+    }
+  }
+
+  private boolean hasIncomingGameFile()
+  {
+    Intent intent = getIntent();
+    if (intent == null || intent.getData() == null)
+    {
+      Log.v("OpenBOR", "hasIncomingGameFile: false (intent or data is null)");
+      return false;
+    }
+
+    String filename = intent.getData().getPath();
+    Log.v("OpenBOR", "hasIncomingGameFile: data=" + intent.getData() + " path=" + filename + " result=" + (filename != null && !filename.isEmpty()));
+    return filename != null && !filename.isEmpty();
+  }
+
+  private boolean hasManageStoragePermission()
+  {
+    return Build.VERSION.SDK_INT < Build.VERSION_CODES.R || Environment.isExternalStorageManager();
+  }
+
+  private void requestManageStoragePermission()
+  {
+    if (waitingForManageStoragePermission)
+    {
+      return;
+    }
+
+    waitingForManageStoragePermission = true;
+    Toast.makeText(this, "Please grant All files access to load external game files.", Toast.LENGTH_LONG).show();
+
+    Intent intent = new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION);
+    intent.setData(Uri.parse("package:" + getPackageName()));
+
+    try
+    {
+      startActivityForResult(intent, MANAGE_STORAGE_PERMISSION_CODE);
+    }
+    catch (Exception e)
+    {
+      Intent fallbackIntent = new Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION);
+
+      try
+      {
+        startActivityForResult(fallbackIntent, MANAGE_STORAGE_PERMISSION_CODE);
+      }
+      catch (Exception innerException)
+      {
+        Toast.makeText(this, "Unable to open All files access settings.", Toast.LENGTH_LONG).show();
+        finish();
+      }
+    }
+  }
+
+  private void prepareStorage()
+  {
+    if (storagePrepared)
+    {
+      return;
+    }
+
+    CopyPak();
+    storagePrepared = true;
   }
 
   //msmalik681 added permission check for API 23+ for moving .paks
   private void CheckPermissionForMovingPaks() {
-    if (Build.VERSION.SDK_INT >= STORAGE_PERMISSION_CODE &&
-        getApplicationContext().getPackageName().equals("org.openbor.engine"))
+    Log.v("OpenBOR", "CheckPermissionForMovingPaks: storagePrepared=" + storagePrepared
+        + " isGeneralPurposeBuild=" + isGeneralPurposeBuild()
+        + " sdkInt=" + Build.VERSION.SDK_INT
+        + " hasManageStoragePermission=" + hasManageStoragePermission()
+        + " hasIncomingGameFile=" + hasIncomingGameFile());
+    if (storagePrepared)
     {
-      if (ContextCompat.checkSelfPermission(GameActivity.this, Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED &&
+      return;
+    }
+
+    if (!isGeneralPurposeBuild())
+    {
+      prepareStorage();
+      return;
+    }
+
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R)
+    {
+      if (!hasManageStoragePermission())
+      {
+        Log.v("OpenBOR", "CheckPermissionForMovingPaks: requesting manage storage permission");
+        requestManageStoragePermission();
+        return;
+      }
+
+      Log.v("OpenBOR", "CheckPermissionForMovingPaks: Android R+ with permission, calling prepareStorage+dispatch");
+      prepareStorage();
+      dispatchIncomingGameFile();
+      return;
+    }
+
+    if (Build.VERSION.SDK_INT >= STORAGE_PERMISSION_CODE)
+    {
+      if (ContextCompat.checkSelfPermission(GameActivity.this, Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED ||
           ContextCompat.checkSelfPermission(GameActivity.this, Manifest.permission.READ_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED)
       {
         Toast.makeText(this, "Needed permissions not granted!", Toast.LENGTH_LONG).show();
@@ -249,12 +595,14 @@ public class GameActivity extends SDLActivity {
       }
       else
       {
-        CopyPak();
+        prepareStorage();
+        dispatchIncomingGameFile();
       }
     }
     else
     {
-      CopyPak();
+      prepareStorage();
+      dispatchIncomingGameFile();
     }
   }
 
@@ -286,9 +634,34 @@ public class GameActivity extends SDLActivity {
       if (grantResults.length > 0 &&
               grantResults[0] == PackageManager.PERMISSION_GRANTED) {
         // permission was granted continue!
-        CopyPak();
+        prepareStorage();
+        dispatchIncomingGameFile();
       } else {
         // needed permission denied end application!
+        finish();
+      }
+      return;
+    }
+
+    super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+  }
+
+  @Override
+  protected void onActivityResult(int requestCode, int resultCode, @Nullable Intent data) {
+    super.onActivityResult(requestCode, resultCode, data);
+
+    if (requestCode == MANAGE_STORAGE_PERMISSION_CODE)
+    {
+      waitingForManageStoragePermission = false;
+
+      if (hasManageStoragePermission())
+      {
+        prepareStorage();
+        dispatchIncomingGameFile();
+      }
+      else
+      {
+        Toast.makeText(this, "All files access is required to load external game files.", Toast.LENGTH_LONG).show();
         finish();
       }
     }
@@ -306,12 +679,16 @@ public class GameActivity extends SDLActivity {
       Context appCtx = getApplicationContext();
       String toast;
 
-      // if package name is literally "org.openbor.engine" then we have no need to copy any .pak files
-      if (appCtx.getPackageName().equals("org.openbor.engine"))
+      // General-purpose builds load external pak files directly from the shared pak directory.
+      if (isGeneralPurposeBuild())
       {
+        if (hasIncomingGameFile())
+        {
+          return;
+        }
+
         // Default output folder
-        //File outFolderDefault = new File(Environment.getExternalStorageDirectory() + "/OpenBOR/Paks");
-        File outFolderDefault = new File(jni_get_storage_path() + "/OpenBOR/Paks");
+        File outFolderDefault = new File(GENERAL_PAKS_DIRECTORY);
 
         if (!outFolderDefault.isDirectory())
         {
@@ -413,6 +790,12 @@ public class GameActivity extends SDLActivity {
     super.onResume();
     Log.v("OpenBOR", "onResume");
 
+    if (waitingForManageStoragePermission && hasManageStoragePermission())
+    {
+      waitingForManageStoragePermission = false;
+      prepareStorage();
+    }
+
     //White Dragon: wakelock acquire!
     if (!GameActivity.wakeLock.isHeld())
       GameActivity.wakeLock.acquire(10*60*1000L /*10 minutes*/);
@@ -420,6 +803,14 @@ public class GameActivity extends SDLActivity {
 
   @Override
   protected void onDestroy() {
+    if (exitConfirmDialog != null)
+    {
+      exitConfirmDialog.dismiss();
+      exitConfirmDialog = null;
+    }
+
+    unregisterExitBackGestureHandler();
+
     super.onDestroy();
     Log.v("OpenBOR", "onDestroy");
 

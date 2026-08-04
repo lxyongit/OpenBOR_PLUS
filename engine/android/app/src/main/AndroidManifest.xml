@@ -31,9 +31,11 @@
         android:required="false" />
 
     <!-- Allow reading from external storage -->
-	<uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
     <!-- Allow writing to external storage -->
-    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" />
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
+    <!-- Allow full external storage access on Android 11+ -->
+    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
     <!-- Allow access to the vibrator -->
     <uses-permission android:name="android.permission.VIBRATE" />
     <!-- CRxTRDude - Allows the use of a wake lock -->
@@ -50,6 +52,7 @@
 				 android:hasFragileUserData="true"
 				 android:isGame="true"
 				 android:resizeableActivity="false"
+                 android:enableOnBackInvokedCallback="true"
 				 android:hardwareAccelerated="true"
                  android:theme="@android:style/Theme.NoTitleBar.Fullscreen">
         <activity android:name="org.openbor.engine.GameActivity"
@@ -61,7 +64,7 @@
                   android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
-                <category android:name="android.intent.category.LAUNCHER"/>
+                <!-- <category android:name="android.intent.category.LAUNCHER"/> -->
                 <category android:name="tv.ouya.intent.category.GAME"/>
                 <category android:name="android.intent.category.LEANBACK_LAUNCHER"/>
                 <category android:name="android.intent.category.CAR_MODE"/>

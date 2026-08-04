@@ -48,6 +48,43 @@ void jniutils_get_storage_path(char* buffer)
     return;
 }
 
+void jniutils_get_incoming_pak_path(char* buffer)
+{
+    buffer[0] = '\0';
+
+    JNIEnv  *env = (JNIEnv*)SDL_AndroidGetJNIEnv();
+    jobject activity = (jobject)SDL_AndroidGetActivity();
+    jclass cls = env->GetObjectClass(activity);
+
+    jmethodID method_id = env->GetStaticMethodID(cls, "jni_get_incoming_pak_path", "()Ljava/lang/String;");
+    if (method_id == NULL)
+    {
+        env->DeleteLocalRef(cls);
+        env->DeleteLocalRef(activity);
+        return;
+    }
+
+    jstring rv = static_cast<jstring>(env->CallStaticObjectMethod(cls, method_id));
+    if (rv != NULL)
+    {
+        jboolean isCopy = JNI_TRUE;
+        const char *ret = env->GetStringUTFChars(rv, &isCopy);
+        if (ret != NULL)
+        {
+            strncpy(buffer, ret, 4095);
+            buffer[4095] = '\0';
+            if (isCopy == JNI_TRUE)
+            {
+                env->ReleaseStringUTFChars(rv, ret);
+            }
+        }
+        env->DeleteLocalRef(rv);
+    }
+
+    env->DeleteLocalRef(cls);
+    env->DeleteLocalRef(activity);
+}
+
 void jniutils_vibrate_device(jint intensity)
 {
   // retrieve the JNI environment

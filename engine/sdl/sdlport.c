@@ -148,7 +148,7 @@ int main(int argc, char *argv[])
     if(!strcmp(SDL_AndroidGetExternalStoragePath(), "org.openbor.engine"))
     {
         strcpy(rootDir, "/mnt/sdcard/OpenBOR/");
-        strcpy(paksDir, "/mnt/sdcard/OpenBOR/Paks");
+        strcpy(paksDir, "/storage/emulated/0/rwEmulator/roms/openBor");
         strcpy(savesDir, "/mnt/sdcard/OpenBOR/Saves");
         strcpy(logsDir, "/mnt/sdcard/OpenBOR/Logs");
         strcpy(screenShotsDir, "/mnt/sdcard/OpenBOR/ScreenShots");
@@ -229,7 +229,20 @@ int main(int argc, char *argv[])
 #endif
 
 #ifdef ANDROID
-    Menu();
+    {
+        char incomingPakPath[4096] = {""};
+        jniutils_get_incoming_pak_path(incomingPakPath);
+        if (strlen(incomingPakPath) > 0)
+        {
+            strncpy(packfile, incomingPakPath, MAX_FILENAME_LEN - 1);
+            packfile[MAX_FILENAME_LEN - 1] = '\0';
+            printf("OpenBOR: loading incoming pak: %s\n", packfile);
+        }
+        else
+        {
+            Menu();
+        }
+    }
 #elif PS3
     Menu();
 #else
